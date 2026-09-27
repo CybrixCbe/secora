@@ -128,7 +128,7 @@ const sampleResults1 = {
   target: 'cloudflare.com',
   scan_time: new Date(Date.now() - 3600000 * 2).toISOString().replace('T', ' ').substring(0, 19),
   risk_assessment: {
-    score: 88,
+    score: 94,
     level: 'Low',
     reasons: [
       'Strict-Transport-Security enforced with long max-age.',
@@ -296,7 +296,7 @@ const sampleScan1: ScanRecord = {
   status: 'Completed',
 };
 scans.set(sampleScan1.id, sampleScan1);
-logActivity(adminUser.id, 'Execute Scan', `Scanned: cloudflare.com with risk score: 88 (Scan ID: ${sampleScan1.id})`);
+logActivity(adminUser.id, 'Execute Scan', `Scanned: cloudflare.com with risk score: 94 (Scan ID: ${sampleScan1.id})`);
 
 // ==========================================
 // SESSION AUTH HELPERS
@@ -1233,76 +1233,151 @@ function detectTechnologyStack(
   };
 }
 
-function calculateRisk(dnsMod: any, sslMod: any, headersMod: any, portMod: any) {
+function calculateRisk(
+  dnsMod: any,
+  sslMod: any,
+  headersMod: any,
+  portMod: any,
+  techMod?: any,
+  clickjackingMod?: any
+) {
   let score = 100;
   const reasons: string[] = [];
   const recommendations: string[] = [];
 
-  // 1. SSL/TLS check
+  // 1. SSL/TLS Certificate & Handshake
   if (!sslMod || sslMod.status === 'error') {
-    score -= 20;
+    score -= 30;
     reasons.push('SSL/TLS handshake failed or HTTPS is not properly configured on port 443.');
-    recommendations.push('Install a valid, publicly trusted SSL/TLS certificate and enforce HTTPS.');
+    recommendations.push('Install a valid, publicly trusted SSL/TLS certificate and configure HTTP-to-HTTPS redirect.');
   } else {
-    if (sslMod.days_remaining !== undefined && sslMod.days_remaining < 30) {
-      score -= 10;
-      reasons.push(`SSL certificate expiring soon (${sslMod.days_remaining} days remaining).`);
-      recommendations.push('Renew the SSL/TLS certificate prior to expiration.');
+    if (sslMod.days_remaining !== undefined && sslMod.days_remaining < 14) {
+      score -= 15;
+      reasons.push(`SSL/TLS certificate expiring urgently (${sslMod.days_remaining} days remaining).`);
+      recommendations.push('Renew SSL/TLS certificate immediately to avoid service disruption.');
+    } else if (sslMod.days_remaining !== undefined && sslMod.days_remaining < 30) {
+      score -= 8;
+      reasons.push(`SSL/TLS certificate expiring soon (${sslMod.days_remaining} days remaining).`);
+      recommendations.push('Schedule SSL/TLS certificate renewal prior to expiration.');
+    }
+    if (sslMod.protocol && (sslMod.protocol.includes('1.0') || sslMod.protocol.includes('1.1'))) {
+      score -= 15;
+      reasons.push(`Deprecated SSL/TLS protocol detected (${sslMod.protocol}). Vulnerable to downgrade attacks.`);
+      recommendations.push('Disable TLSv1.0/1.1 and enforce TLSv1.2 or TLSv1.3 with secure cipher suites.');
     }
   }
 
-  // 2. HTTP Security Headers
+  // 2. Clickjacking / Framing Protections
+  const cj = clickjackingMod || headersMod?.clickjacking;
+  if (cj && (cj.is_vulnerable === true || cj.status === 'Vulnerable')) {
+    score -= 15;
+    reasons.push('Vulnerable to Clickjacking (UI Redressing): Missing both X-Frame-Options and CSP frame-ancestors framing restrictions.');
+    recommendations.push("Implement framing defenses: configure 'X-Frame-Options: SAMEORIGIN' or 'Content-Security-Policy: frame-ancestors self'.");
+  }
+
+  // 3. HTTP Security Headers
   if (headersMod && headersMod.status === 'success') {
     const missing = headersMod.missing_headers || [];
     if (missing.includes('strict-transport-security')) {
-      score -= 8;
-      reasons.push('Missing HTTP Strict Transport Security (HSTS) header.');
-      recommendations.push("Enforce HSTS with 'max-age=31536000; includeSubDomains'.");
+      score -= 10;
+      reasons.push('Missing HTTP Strict Transport Security (HSTS) header, allowing potential SSL stripping.');
+      recommendations.push("Enforce HSTS with 'Strict-Transport-Security: max-age=31536000; includeSubDomains'.");
     }
     if (missing.includes('content-security-policy')) {
       score -= 12;
-      reasons.push('Missing Content-Security-Policy (CSP) header.');
-      recommendations.push("Deploy a Content-Security-Policy to mitigate Cross-Site Scripting (XSS).");
-    }
-    if (missing.includes('x-frame-options') && (!headersMod.clickjacking || headersMod.clickjacking.is_vulnerable)) {
-      score -= 10;
-      reasons.push('Vulnerable to Clickjacking: Missing X-Frame-Options or CSP frame-ancestors.');
-      recommendations.push("Implement 'X-Frame-Options: SAMEORIGIN' or 'frame-ancestors self'.");
+      reasons.push('Missing Content-Security-Policy (CSP) header, leaving application vulnerable to Cross-Site Scripting (XSS).');
+      recommendations.push("Deploy a Content-Security-Policy with strict script-src and object-src directives.");
     }
     if (missing.includes('x-content-type-options')) {
       score -= 5;
-      reasons.push("Missing X-Content-Type-Options: nosniff header.");
-      recommendations.push("Add 'X-Content-Type-Options: nosniff' to prevent MIME type sniffing.");
+      reasons.push("Missing X-Content-Type-Options: nosniff header, permitting MIME-type sniffing.");
+      recommendations.push("Add 'X-Content-Type-Options: nosniff' to HTTP responses.");
+    }
+    if (missing.includes('referrer-policy')) {
+      score -= 4;
+      reasons.push("Missing Referrer-Policy header, risking sensitive URL referral data leakage.");
+      recommendations.push("Configure 'Referrer-Policy: strict-origin-when-cross-origin'.");
+    }
+    if (missing.includes('permissions-policy')) {
+      score -= 4;
+      reasons.push("Missing Permissions-Policy header, leaving browser hardware features unrestricted.");
+      recommendations.push("Add 'Permissions-Policy' to restrict camera, microphone, and geolocation APIs.");
     }
   }
 
-  // 3. Open Ports Check
+  // 4. Open Ports & Network Surface
   if (portMod && portMod.status === 'success' && (Array.isArray(portMod.ports) || Array.isArray(portMod.open_ports))) {
     const openPorts = (portMod.open_ports || portMod.ports || []).filter(
       (p: any) => String(p.state || '').toUpperCase() === 'OPEN'
     );
-    const sensitivePorts = [21, 22, 25, 3306, 3389, 5432];
+    const dbPorts = [3306, 5432, 1433, 27017, 6379, 9200];
+    const mgmtPorts = [22, 3389, 23, 5900];
+    const cleartextPorts = [21, 23];
+
     for (const p of openPorts) {
-      if (sensitivePorts.includes(p.port)) {
-        score -= 12;
-        reasons.push(`Potentially sensitive service exposed to public network on port ${p.port} (${p.service}).`);
-        recommendations.push(`Restrict public ingress to port ${p.port} using network firewall or VPN access lists.`);
+      if (dbPorts.includes(p.port)) {
+        score -= 20;
+        reasons.push(`Exposed Database Service on port ${p.port} (${p.service}). Direct public accessibility risks data breach.`);
+        recommendations.push(`Isolate port ${p.port} (${p.service}) behind an internal VPC or firewall immediately.`);
+      } else if (mgmtPorts.includes(p.port)) {
+        score -= 14;
+        reasons.push(`Exposed Remote Management port ${p.port} (${p.service}). Accessible to brute-force authentication attacks.`);
+        recommendations.push(`Restrict port ${p.port} (${p.service}) ingress via VPN access list or IP whitelist.`);
+      } else if (cleartextPorts.includes(p.port)) {
+        score -= 10;
+        reasons.push(`Unencrypted cleartext protocol accessible on port ${p.port} (${p.service}).`);
+        recommendations.push(`Migrate legacy service on port ${p.port} to an encrypted protocol (SFTP/TLS).`);
       }
+    }
+    if (openPorts.length >= 4) {
+      score -= 5;
+      reasons.push(`Broad perimeter attack surface: ${openPorts.length} exposed TCP service listeners discovered.`);
+      recommendations.push('Audit active perimeter services and close unnecessary open ports.');
     }
   }
 
-  // 4. DNS records check
+  // 5. Web Technology & Edge Perimeter
+  if (techMod && techMod.status === 'success') {
+    const webServer = String(techMod.web_server || techMod.server || '');
+    if (webServer.match(/[0-9]+\.[0-9]+/)) {
+      score -= 6;
+      reasons.push(`Server Banner Version Exposure (${webServer}). Discloses exact build to automated vulnerability scanners.`);
+      recommendations.push("Obfuscate web server banner versions ('ServerTokens Prod' or 'server_tokens off').");
+    }
+    if (techMod.waf && techMod.waf.includes('None Detected')) {
+      score -= 5;
+      reasons.push('No Web Application Firewall (WAF) or DDoS protection proxy detected on perimeter.');
+      recommendations.push('Deploy a cloud WAF (Cloudflare WAF, AWS WAF) to filter malicious application payloads.');
+    }
+  }
+
+  // 6. DNS Records
   if (!dnsMod || dnsMod.status === 'no_records') {
     score -= 10;
-    reasons.push('Incomplete DNS mapping detected.');
+    reasons.push('Incomplete DNS mapping: Missing essential host records.');
+    recommendations.push('Verify domain DNS zone file configuration.');
+  } else if (dnsMod.status === 'success' && Array.isArray(dnsMod.TXT)) {
+    const hasSpf = dnsMod.TXT.some((t: string) => t.toLowerCase().includes('v=spf1'));
+    const hasDmarc = dnsMod.TXT.some((t: string) => t.toLowerCase().includes('v=dmarc1'));
+    if (!hasSpf && !hasDmarc) {
+      score -= 8;
+      reasons.push('Missing SPF & DMARC DNS records: Domain is unprotected against email spoofing and phishing.');
+      recommendations.push("Publish SPF and DMARC TXT records in domain DNS.");
+    }
   }
 
   score = Math.max(15, Math.min(100, score));
 
-  let level = 'Low';
-  if (score < 45) level = 'Critical';
-  else if (score < 65) level = 'High';
-  else if (score < 80) level = 'Medium';
+  // Determine realistic Threat Level & Rating:
+  // 90-100: Low (Hardened)
+  // 75-89: Medium (Moderate issues)
+  // 50-74: High (Elevated vulnerabilities)
+  // <50: Critical (Severe exposures)
+  let level: 'Low' | 'Medium' | 'High' | 'Critical' = 'Low';
+  if (score < 50) level = 'Critical';
+  else if (score < 75) level = 'High';
+  else if (score < 90) level = 'Medium';
+  else level = 'Low';
 
   return {
     score,
@@ -1928,7 +2003,9 @@ app.get('/scan/stream', async (req, res) => {
     scanResults.modules.dns,
     scanResults.modules.ssl,
     scanResults.modules.headers,
-    scanResults.modules.portscan
+    scanResults.modules.portscan,
+    scanResults.modules.tech,
+    scanResults.modules.clickjacking
   );
   scanResults.risk_assessment = riskAssessment;
 
@@ -2148,15 +2225,15 @@ function generateSecoraPdfReport(res: express.Response, scan: ScanRecord, filena
   let scoreBorder = '#a7f3d0';
   let threatLevel = String(risk.level || 'Low').toUpperCase();
 
-  if (score < 45) {
+  if (threatLevel === 'CRITICAL' || score < 50) {
     scoreColor = '#dc2626';
     scoreBg = '#fef2f2';
     scoreBorder = '#fecaca';
-  } else if (score < 65) {
+  } else if (threatLevel === 'HIGH' || score < 75) {
     scoreColor = '#d97706';
     scoreBg = '#fffbeb';
     scoreBorder = '#fde68a';
-  } else if (score < 80) {
+  } else if (threatLevel === 'MEDIUM' || score < 90) {
     scoreColor = '#2563eb';
     scoreBg = '#eff6ff';
     scoreBorder = '#bfdbfe';
@@ -2169,11 +2246,13 @@ function generateSecoraPdfReport(res: express.Response, scan: ScanRecord, filena
   doc.fillColor('#64748b').fontSize(8).font('Helvetica-Bold').text('SECURITY POSTURE SCORE', 55, riskBoxY + 44);
 
   doc.fillColor('#0f172a').fontSize(12).font('Helvetica-Bold').text(`THREAT LEVEL: ${threatLevel}`, 200, riskBoxY + 14);
-  const statusSummary = score >= 80
+  const statusSummary = threatLevel === 'LOW'
     ? 'Baseline security hygiene validated. Perimeter services hardened against common exploits.'
-    : score >= 60
-    ? 'Moderate exposure detected. Review missing defensive headers and public network listeners.'
-    : 'Elevated perimeter vulnerabilities identified. Immediate remediation recommended.';
+    : threatLevel === 'MEDIUM'
+    ? 'Moderate exposure detected. Review missing defensive headers and perimeter configurations.'
+    : threatLevel === 'HIGH'
+    ? 'High attack surface vulnerability. Crucial framing defenses, security headers, or service controls are absent.'
+    : 'Critical perimeter exposure detected. Direct exploitable vulnerabilities or exposed services require immediate remediation.';
   doc.fillColor('#475569').fontSize(8.5).font('Helvetica').text(statusSummary, 200, riskBoxY + 34, { width: contentWidth - 170 });
 
   doc.y = riskBoxY + 75;

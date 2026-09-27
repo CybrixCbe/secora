@@ -43,9 +43,10 @@ export default function HistoryPage() {
   };
 
   const getRiskBadge = (score: number) => {
-    if (score >= 75) return 'text-red-300 bg-red-950/70 border-red-500/40';
-    if (score >= 40) return 'text-amber-300 bg-amber-950/70 border-amber-500/40';
-    return 'text-emerald-300 bg-emerald-950/70 border-emerald-500/40';
+    if (score >= 90) return 'text-emerald-300 bg-emerald-950/70 border-emerald-500/40';
+    if (score >= 75) return 'text-sky-300 bg-sky-950/70 border-sky-500/40';
+    if (score >= 50) return 'text-amber-300 bg-amber-950/70 border-amber-500/40';
+    return 'text-red-300 bg-red-950/70 border-red-500/40';
   };
 
   const filteredScans = scans.filter(s => 

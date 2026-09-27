@@ -82,24 +82,24 @@ export default function ScanDetail() {
   const risk = results.risk_assessment || { score: 0, level: 'Low', reasons: [], recommendations: [] };
 
   const getRiskColor = (score: number) => {
-    if (score >= 80) return 'text-emerald-300 bg-emerald-950/70 border-emerald-500/40';
-    if (score >= 60) return 'text-sky-300 bg-sky-950/70 border-sky-500/40';
-    if (score >= 40) return 'text-amber-300 bg-amber-950/70 border-amber-500/40';
+    if (score >= 90) return 'text-emerald-300 bg-emerald-950/70 border-emerald-500/40';
+    if (score >= 75) return 'text-sky-300 bg-sky-950/70 border-sky-500/40';
+    if (score >= 50) return 'text-amber-300 bg-amber-950/70 border-amber-500/40';
     return 'text-red-300 bg-red-950/70 border-red-500/40';
   };
 
   const getRiskBorder = (score: number) => {
-    if (score >= 80) return 'border-emerald-500';
-    if (score >= 60) return 'border-blue-500';
-    if (score >= 40) return 'border-amber-500';
+    if (score >= 90) return 'border-emerald-500';
+    if (score >= 75) return 'border-sky-500';
+    if (score >= 50) return 'border-amber-500';
     return 'border-red-500';
   };
 
   const getGrade = (score: number) => {
     if (score >= 90) return 'A';
-    if (score >= 80) return 'B';
-    if (score >= 70) return 'C';
-    if (score >= 60) return 'D';
+    if (score >= 75) return 'B';
+    if (score >= 60) return 'C';
+    if (score >= 50) return 'D';
     return 'F';
   };
 
@@ -236,7 +236,7 @@ export default function ScanDetail() {
                           strokeLinecap="round"
                           fill="transparent"
                           className={`transition-all duration-700 ease-out ${
-                            displayScore >= 80 ? 'text-emerald-600' : displayScore >= 60 ? 'text-blue-600' : displayScore >= 40 ? 'text-amber-500' : 'text-red-600'
+                            displayScore >= 90 ? 'text-emerald-500' : displayScore >= 75 ? 'text-sky-400' : displayScore >= 50 ? 'text-amber-500' : 'text-red-500'
                           }`}
                           style={{
                             strokeDasharray: 251.2,
@@ -254,7 +254,7 @@ export default function ScanDetail() {
 
                     <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase">
                       <span className={`h-2 w-2 rounded-full ${
-                        displayScore >= 80 ? 'bg-emerald-500' : displayScore >= 60 ? 'bg-blue-500' : displayScore >= 40 ? 'bg-amber-500' : 'bg-red-500'
+                        displayScore >= 90 ? 'bg-emerald-500' : displayScore >= 75 ? 'bg-sky-400' : displayScore >= 50 ? 'bg-amber-500' : 'bg-red-500'
                       }`}></span>
                       <span className="text-text-primary">{risk.level} Severity Level</span>
                     </div>
